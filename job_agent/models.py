@@ -35,9 +35,29 @@ class MatchResult:
     missing_keywords: list[str]
     must_have: list[str]
     nice_to_have: list[str]
+    score_breakdown: dict[str, float] = field(default_factory=dict)
+    transferable_keywords: list[str] = field(default_factory=list)
+    matched_evidence: list[dict[str, str]] = field(default_factory=list)
+    jd_analysis: dict = field(default_factory=dict)
 
     def is_valid(self, threshold: float) -> bool:
         return self.match_percent >= threshold and not self.deal_breaker
+
+    @property
+    def recommendation(self) -> str:
+        if self.deal_breaker:
+            return "reject"
+        if self.match_percent >= 90:
+            return "priority_application"
+        if self.match_percent >= 80:
+            return "apply"
+        if self.match_percent >= 70:
+            return "apply_after_review"
+        if self.match_percent >= 60:
+            return "human_review"
+        if self.match_percent >= 40:
+            return "usually_skip"
+        return "reject"
 
 
 @dataclass

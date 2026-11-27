@@ -12,6 +12,8 @@ Return JSON with keys:
 - experience_levels: subset of ["internship", "entry", "associate", "mid_senior", "director", "executive"] (empty = any)
 - easy_apply_only: boolean (default true)
 - max_jobs_per_query: integer (default 10)
+Normalize location to the geographic place only. If the instructions say "India only",
+return location exactly as "India" so LinkedIn applies the country filter.
 Use only what the instructions state; otherwise use the defaults."""
 
 

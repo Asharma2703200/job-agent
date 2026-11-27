@@ -41,7 +41,7 @@ def load_settings() -> Settings:
         runs_dir=ROOT / "runs",
         data_dir=ROOT / "data",
         browser_profile_dir=ROOT / "browser_profile",
-        match_threshold=float(os.environ.get("MATCH_THRESHOLD", 80)),
+        match_threshold=float(os.environ.get("MATCH_THRESHOLD", 60)),
         ats_threshold=float(os.environ.get("ATS_THRESHOLD", 85)),
         ats_max_attempts=int(os.environ.get("ATS_MAX_ATTEMPTS", 3)),
         max_jobs_per_run=int(os.environ.get("MAX_JOBS_PER_RUN", 25)),

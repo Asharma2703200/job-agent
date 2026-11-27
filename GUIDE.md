@@ -1,6 +1,6 @@
 # Job Agent: Complete Guide
 
-This agent searches LinkedIn for jobs and keeps only the ones that match your skills by at least 80%. For each of those it writes a CV tailored to the job and checks that the CV scores at least 85% on an ATS keyword check. It then fills in the LinkedIn Easy Apply form and asks for your approval before submitting. Every step is printed in the terminal and saved in a report.
+This agent searches LinkedIn, extracts structured job requirements, evaluates weighted fit against CV evidence, tailors a CV, and prepares Easy Apply forms. Scores from 60–79 require explicit review; every application requires your final approval before submission. Runs are recorded in Markdown/JSON reports and a local SQLite history.
 
 Contents:
 
@@ -31,9 +31,9 @@ Contents:
 | Step | Instruction file | What happens |
 |---|---|---|
 | 1. Search | `instructions/search.md` | Converts your plain-English search into LinkedIn filters and collects job IDs |
-| 2. Match | `instructions/criteria.md` and `instructions/cv.md` | Scores each job description against your skills. The job is valid only if the match is 80% or more and no deal-breaker applies |
+| 2. Analyze and match | `instructions/criteria.md` and `instructions/cv.md` | Extracts structured requirements and calculates an evidence-based weighted score. Hard deal-breakers stop the job |
 | 3. Build CV | `instructions/cv.md` | Writes a CV tailored to the job, using only facts from your CV. It must reach an ATS score of 85% or more |
-| 4. Apply | `instructions/apply.md` | Opens Easy Apply, uploads the CV, answers the questions, and asks you to type `y` before it submits |
+| 4. Review and apply | `instructions/apply.md` | Scores from 60–79 require an initial review; every Easy Apply submission asks you to type `y` before it submits |
 
 ---
 
@@ -74,7 +74,7 @@ ANTHROPIC_API_KEY=sk-ant-...
 Check the installation:
 
 ```bash
-python -m pytest tests -q        # expect: 5 passed
+python -m pytest tests -q        # expect: 12 passed
 python -m job_agent --help
 ```
 
@@ -82,12 +82,12 @@ python -m job_agent --help
 
 ## 4. Fill in your instruction files
 
-Edit the four files in `instructions/`. Write them in plain English; Markdown bullets work well.
+The profile and application answers are already populated. Review all four files in `instructions/` before running the agent, especially role search location, work authorization, sponsorship, salary, notice period, and optional demographic answers.
 
 ### `instructions/search.md`: what to search for
 ```markdown
-- Job titles / keywords: Senior Python Developer, Backend Engineer
-- Location: London, United Kingdom
+- Job titles / keywords: Senior Backend Engineer, Senior Software Engineer, Payment Infrastructure Engineer, Distributed Systems Engineer, AI Backend Engineer
+- Location: India only (include roles located anywhere in India; exclude roles outside India)
 - Work type: remote or hybrid
 - Experience level: mid-senior
 - Posted within: past week
@@ -95,17 +95,9 @@ Edit the four files in `instructions/`. Write them in plain English; Markdown bu
 - Max jobs per search term: 10
 ```
 
-### `instructions/criteria.md`: what counts as a valid job
-```markdown
-## Must have
-- Python backend development
-- REST API design
-## Nice to have
-- AWS, Docker, PostgreSQL
-## Deal breakers (skip the job if any apply)
-- Requires security clearance
-- Requires more than 10 years of experience
-```
+### `instructions/criteria.md`: role targets, evidence, and decision rules
+- This file contains the candidate's skill categories, semantic matching examples, weighted score, decision bands, and hard rejection rules.
+- Update criteria only when the candidate's real experience or preferences change; the CV remains the source of skill evidence.
 
 ### `instructions/cv.md`: your real, complete CV
 - This is the **only source of facts** for tailored CVs. The agent never adds skills, employers, dates or numbers that are not in this file.
@@ -113,16 +105,7 @@ Edit the four files in `instructions/`. Write them in plain English; Markdown bu
 - Use standard headings: `Summary`, `Skills`, `Experience`, `Education`.
 
 ### `instructions/apply.md`: answers for application forms
-```markdown
-- Phone: +44 ...
-- Years of experience (total): 6
-- Years of experience with Python: 6
-- Authorised to work in the UK: Yes
-- Require visa sponsorship: No
-- Notice period (days): 30
-- Expected salary (annual, GBP): 70000
-- Gender / ethnicity / disability / veteran questions: Prefer not to say
-```
+- Contains the candidate's provided phone, email, location, experience, work authorization, sponsorship, relocation, remote/hybrid, notice, salary, LinkedIn, and demographic answers.
 If a question has no answer here, the agent asks you in the terminal.
 
 ---
@@ -190,16 +173,16 @@ Recommended first-time sequence:
 ```text
 20:41:02 [STEP 01] Loading instructions from /Users/you/job-agent/instructions
 20:41:02 [STEP 02] Reading search.md and converting it to LinkedIn search filters
-20:41:05     {"queries": ["Senior Python Developer", "Backend Engineer"], "location": "London", ...}
+20:41:05     {"queries": ["Senior Backend Engineer", "Payment Infrastructure Engineer"], "location": "India", ...}
 20:41:06 [STEP 03] Opening LinkedIn and checking login
 20:41:09     Already logged in to LinkedIn.
 20:41:09 [STEP 04] Searching jobs
 20:41:15     Found 10 new job(s) for 'Senior Python Developer'.
 20:41:30     14 new job(s) to evaluate (already-seen jobs skipped).
 20:41:30 [STEP 05] Job 1/14 (id 4012345678)
-20:41:33     Senior Python Developer at Acme (London, Hybrid) - Easy Apply: True
+20:41:33     Senior Backend Engineer at Acme (Bengaluru, Hybrid) - Easy Apply: True
 20:41:33     Matching job against criteria.md and cv.md
-20:41:40     Match 86% (needs 80%)
+20:41:40     Match 86.0% — apply
 20:41:40       - 5+ years Python backend matches requirement
 20:41:40     Tailoring CV and scoring ATS keyword coverage
 20:42:05     ATS score 89% after 2 attempt(s) (needs 85%)
@@ -214,10 +197,11 @@ Recommended first-time sequence:
 20:42:30     Result: submitted
 ```
 
-The terminal needs your input in only three cases:
+The terminal may need your input in these cases:
 1. **LinkedIn login**: press Enter after you have logged in.
 2. **Unknown form question**: type the answer, or leave it blank to skip that job.
-3. **Final submit**: type `y` to submit; anything else discards the application.
+3. **Match review**: scores from 60–79 ask whether to proceed with CV tailoring.
+4. **Final submit**: type `y` to submit; anything else discards the application.
 
 ---
 
@@ -228,18 +212,20 @@ job-agent/
 ├── runs/
 │   └── 20261126-204102/          # one folder per run
 │       ├── run.log               # full step-by-step log
-│       ├── report.md             # summary table: status, match %, ATS, company, title, link
-│       ├── report.json           # same data plus form answers and CV paths
+│       ├── report.md             # match decision, score breakdown, extracted JD, evidence, ATS, link
+│       ├── report.json           # full structured extraction, evidence, form answers and CV paths
 │       └── job_4012345678/
 │           ├── cv.md             # tailored CV (Markdown)
 │           └── cv.pdf            # tailored CV uploaded to LinkedIn
 ├── data/
-│   └── seen_jobs.json            # job IDs already processed (skipped next time)
+│   ├── seen_jobs.json            # job IDs already processed (skipped next time)
+│   └── job_tracker.sqlite3       # persistent job evaluations and application outcomes
 └── browser_profile/              # saved LinkedIn session
 ```
 
 - Jobs that end as `failed`, `declined` or `error` are **not** added to `seen_jobs.json`, so they are retried on the next run.
 - Delete `data/seen_jobs.json` to re-evaluate every job.
+- Each job attempt is appended to `job_runs` in `data/job_tracker.sqlite3`; it retains outcomes across runs.
 
 ---
 
@@ -252,6 +238,7 @@ flowchart TD
     AG --> INS[("instructions/<br/>search.md · criteria.md<br/>cv.md · apply.md")]
     AG --> REP["reporter.py<br/>console · run.log · report.md/json"]
     AG --> SEEN[("data/seen_jobs.json")]
+    AG --> DB[("data/job_tracker.sqlite3")]
 
     AG --> S["search.py<br/>search.md → SearchSpec"]
     AG --> BR["browser.py<br/>Playwright persistent Chromium"]
@@ -333,12 +320,16 @@ flowchart TD
 flowchart TD
     A[Open job page and scrape details] --> B{Description found?}
     B -- no --> X1[skipped_no_description]
-    B -- yes --> C["Claude: match vs criteria.md + cv.md"]
+    B -- yes --> C["Extract JD schema + score eight evidence-based categories"]
     C --> D{Deal-breaker?}
     D -- yes --> X2[skipped_deal_breaker]
-    D -- no --> E{"Match ≥ 80%?"}
+    D -- no --> E{"Match ≥ configured floor (60%)?"}
     E -- no --> X3[skipped_low_match]
-    E -- yes --> F["Claude: tailor CV (attempt 1..3)"]
+    E -- "60–79%" --> R[Human match review]
+    E -- "80%+" --> F
+    R -- no --> X3
+    R -- yes --> F
+    F["Claude: tailor CV (attempt 1..3)"]
     F --> G["Python: ATS keyword score"]
     G --> H{"ATS ≥ 85%?"}
     H -- "no, attempts left" --> F
@@ -396,19 +387,20 @@ sequenceDiagram
 
 | File | Responsibility | Main functions / classes |
 |---|---|---|
-| `job_agent/__main__.py` | Command line: `run`, `--dry-run`, `--max-jobs` | `main()` |
+| `job_agent/__main__.py` | Command line: `run`, `history`, `--dry-run`, `--max-jobs` | `main()` |
 | `job_agent/config.py` | Loads `.env` into a frozen `Settings` object | `load_settings()`, `Settings` |
 | `job_agent/llm.py` | Anthropic client wrapper; JSON extraction with one retry | `LLM.ask()`, `LLM.ask_json()`, `extract_json()` |
-| `job_agent/models.py` | Data classes | `SearchSpec`, `Job`, `MatchResult`, `TailoredCV`, `ApplyResult` |
+| `job_agent/models.py` | Data classes and match decision bands | `SearchSpec`, `Job`, `MatchResult`, `TailoredCV`, `ApplyResult` |
 | `job_agent/search.py` | `search.md` → structured filters | `parse_search()` |
 | `job_agent/browser.py` | Persistent Chromium session; HTML → PDF | `BrowserSession`, `html_to_pdf()` |
 | `job_agent/linkedin.py` | Login check, search URL builder, results scroll, job scraping | `LinkedInClient`, `build_search_url()` |
-| `job_agent/matcher.py` | Job fit scoring and keyword extraction | `evaluate()` |
+| `job_agent/matcher.py` | Structured JD extraction, weighted scoring, CV evidence validation | `evaluate()`, `weighted_score()` |
 | `job_agent/cv_builder.py` | CV tailoring loop, ATS scoring, CV HTML | `build_cv()`, `ats_score()`, `cv_to_html()` |
 | `job_agent/applier.py` | Easy Apply automation | `EasyApplyApplier.apply()` |
 | `job_agent/reporter.py` | Step logging and reports | `Reporter.step()`, `write_report()` |
-| `job_agent/agent.py` | Runs the pipeline; per-job errors; limits; seen jobs | `run()`, `_process()` |
-| `tests/test_core.py` | Unit tests for ATS scoring and JSON parsing | 5 tests |
+| `job_agent/tracking.py` | Persistent local SQLite job/application history | `JobTracker` |
+| `job_agent/agent.py` | Runs the pipeline; review gate; per-job errors; limits; seen jobs | `run()`, `_process()` |
+| `tests/test_core.py` | Unit tests for scoring, evidence validation, ATS, JSON, tracking and form validation | 12 tests |
 
 ### Tech stack
 
@@ -437,17 +429,20 @@ sequenceDiagram
 | # | Step | Input | Output | Calls |
 |---|---|---|---|---|
 | 1 | Search parsing (`search.py`) | `search.md` | queries, location, date, remote, experience, easy_apply, max_jobs | 1 per run |
-| 2 | Job match (`matcher.py`) | `criteria.md`, `cv.md`, job description (first 12,000 characters) | match %, deal-breaker, reasons, matched/missing keywords, must-have/nice-to-have keywords | 1 per job |
+| 2 | JD analysis/match (`matcher.py`) | `criteria.md`, `cv.md`, scraped metadata, job description (first 18,000 characters) | structured JD, eight category scores, weighted total, decision, mandatory/preferred requirements, matched evidence, missing/transferable skills | 1 per job |
 | 3 | CV tailoring (`cv_builder.py`) | job description, `cv.md`, previous draft and missing keywords (attempts 2+) | CV in Markdown | 1–3 per matched job |
 | 4 | Form answers (`applier.py`) | `apply.md`, `cv.md`, job summary, unfilled fields with options | `{"answers": {idx: value or null}}` | 1 per form page with empty fields |
 
 ### Prompt guardrails
 
 - **Matching:** score only on evidence in the CV; never assume skills.
+- **Evidence validation:** every returned matched keyword must include a verbatim CV excerpt. Python rejects invalid score ranges, missing scoring dimensions, and evidence not found in the CV.
+- **Weighted scoring:** Python computes the final score from the model's eight category scores using criteria-defined weights. The model cannot choose its own final aggregate score.
+- **Review:** 60–79 scores require an explicit `y` before CV tailoring. Every final submission separately requires `y`.
 - **CV:** use only facts from `cv.md`; reuse the job posting's wording only where it is true; ATS-friendly layout (standard headings, no tables or columns); at most 2 pages.
 - **Form answers:** answer only from `apply.md` and `cv.md`; return `null` when unknown; never guess legal, demographic, salary or work-authorisation answers. Dropdown and radio answers must exactly match an available option, and Python re-checks this.
 
-Claude estimates the match %. **The ATS score is calculated in Python**, so the 85% check gives the same result every time and the model cannot inflate it.
+The model provides category scores; **Python calculates the weighted match and ATS keyword score**. Match category judgments still require human review, especially for scores below 80%.
 
 ### Rough cost per run
 - A job rejected at the match step: 1 call.
@@ -485,7 +480,7 @@ This is a keyword-coverage **estimate**. Real ATS products (Workday, Greenhouse,
 |---|---|---|
 | `ANTHROPIC_API_KEY` | *(required)* | Your Anthropic API key |
 | `ANTHROPIC_MODEL` | `claude-sonnet-4-5` | Claude model used for all AI steps |
-| `MATCH_THRESHOLD` | `80` | Minimum job match % |
+| `MATCH_THRESHOLD` | `60` | Minimum score considered for a human-review decision; set to 80 to skip all scores below 80 |
 | `ATS_THRESHOLD` | `85` | Minimum ATS keyword score % |
 | `ATS_MAX_ATTEMPTS` | `3` | Maximum CV rewrite attempts per job |
 | `MAX_JOBS_PER_RUN` | `25` | Maximum jobs evaluated per run (`--max-jobs` overrides it) |
@@ -501,12 +496,12 @@ This is a keyword-coverage **estimate**. Real ATS products (Workday, Greenhouse,
 | `submitted` | Application sent and confirmed | No |
 | `dry_run_ready` | Passed match and ATS; not applied because of `--dry-run` | No* |
 | `skipped_low_match` | Match below `MATCH_THRESHOLD` | No |
+| `declined` | Candidate declined match review or final submission | Yes |
 | `skipped_deal_breaker` | A deal-breaker in `criteria.md` applies | No |
 | `skipped_low_ats` | CV could not truthfully reach `ATS_THRESHOLD` | No |
 | `skipped_no_description` | Job description could not be read | No |
 | `skipped_apply_limit` | `MAX_APPLICATIONS_PER_RUN` already reached | No* |
 | `external` | No Easy Apply; apply manually using the link | No |
-| `declined` | You did not type `y` at the confirmation | Yes |
 | `failed` | Form problem (unknown field, validation error, no confirmation) | Yes |
 | `error` | Unexpected error; details in `run.log` | Yes |
 
@@ -570,6 +565,7 @@ cp .env.example .env            # add ANTHROPIC_API_KEY
 cd ~/job-agent && source .venv/bin/activate
 python -m job_agent run --dry-run --max-jobs 3   # test
 python -m job_agent run --max-jobs 5             # apply (asks y/N each time)
+python -m job_agent history                     # view outcomes (does not need API credentials)
 
 # tests
 python -m pytest tests -q
